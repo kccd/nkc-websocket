@@ -9,26 +9,13 @@ export interface Configs {
   // 如果前面仅有一个代理则此字段应设置为2
   maxIpsCount: number;
   maxConnection: number;
-  moleculer: {
-    namespace: string;
-    nodeID: string;
-    transporter: string;
-    registry: {
-      strategy: string;
-      discoverer: string;
-    };
-    web: {
-      enabled: boolean;
-      port: number;
-      host: string;
-    };
-  };
   redis: {
     host: string;
     port: number;
     username: string;
     passwd: string;
     dbNumber: number;
+    namespace?: string;
   };
   socketIO: {
     serveClient: boolean;

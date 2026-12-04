@@ -1,13 +1,19 @@
-import {Namespace, Socket} from 'socket.io';
 import {ISocket} from '@/interfaces/ws';
-import {GetUserRoomName} from '@/services/wsRoom';
 import {SocketEmit, SocketEventNames, SocketRoomEmit} from '@/modules/comm';
+import {logger} from '@/modules/logger';
+import {
+  formatOnlineStatusText,
+  onlineStatusSyncService,
+} from '@/services/onlineStatusSync';
+import {GetUserFriendsUid} from '@/services/user';
+import {GetUserRoomName} from '@/services/wsRoom';
+import {Namespace, Socket} from 'socket.io';
 import {GetRoomClientsId} from '../services/wsClient';
-import {GetUserFriendsUid, SetUserOnlineStatus} from '@/services/user';
 
 export default async function (namespace: Namespace, socket: Socket) {
   const {
     uid = '',
+    os = 'web',
     onlineStatus = '',
     friendsUid = [],
     newMessageCount,
@@ -15,6 +21,14 @@ export default async function (namespace: Namespace, socket: Socket) {
   } = (socket as unknown as ISocket).state;
   const userRoom = GetUserRoomName(uid);
   await socket.join(userRoom);
+  if (!socket.connected) {
+    return;
+  }
+  onlineStatusSyncService.registerConnection(
+    `sio:${socket.id}`,
+    uid,
+    os === 'app' ? 'app' : 'web',
+  );
 
   setTimeout(() => {
     try {
@@ -25,7 +39,7 @@ export default async function (namespace: Namespace, socket: Socket) {
         redEnvelopeStatus,
       });
     } catch (error) {
-      console.error(error);
+      logger.error(error);
     }
   }, 1000);
 
@@ -43,21 +57,28 @@ export default async function (namespace: Namespace, socket: Socket) {
   }
   // 发送离线通知
   socket.on('disconnect', async () => {
-    const clients = await GetRoomClientsId(namespace, userRoom);
-    if (clients.length === 0) {
-      const onlineStatus = await SetUserOnlineStatus(uid, '');
-      const friendsUid = await GetUserFriendsUid(uid);
-      for (const friendUid of friendsUid) {
-        const roomName = GetUserRoomName(friendUid);
-        SocketRoomEmit(
-          namespace.in(roomName),
-          SocketEventNames.updateUserOnlineStatus,
-          {
-            uid,
-            status: onlineStatus,
-          },
-        );
+    const change = onlineStatusSyncService.unregisterConnection(
+      `sio:${socket.id}`,
+    );
+    try {
+      const clients = await GetRoomClientsId(namespace, userRoom);
+      if (clients.length === 0 && (change?.nextStatus ?? '') === '') {
+        const offlineStatusText = formatOnlineStatusText('');
+        const currentFriendsUid = await GetUserFriendsUid(uid);
+        for (const friendUid of currentFriendsUid) {
+          const roomName = GetUserRoomName(friendUid);
+          SocketRoomEmit(
+            namespace.in(roomName),
+            SocketEventNames.updateUserOnlineStatus,
+            {
+              uid,
+              status: offlineStatusText,
+            },
+          );
+        }
       }
+    } catch (err) {
+      logger.error(err);
     }
   });
 }

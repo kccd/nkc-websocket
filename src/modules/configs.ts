@@ -19,7 +19,7 @@ export function GetServerConfigs() {
 }
 
 export function GetRedisConfigs() {
-  const {port, host, username, passwd, dbNumber} = configs.redis;
+  const {port, host, username, passwd, dbNumber, namespace} = configs.redis;
   let account = '';
   if (passwd) {
     account = `${username}:${passwd}@`;
@@ -30,6 +30,7 @@ export function GetRedisConfigs() {
     username,
     passwd,
     dbNumber,
+    namespace: namespace || 'PRODUCTION',
     url: `redis://${account}${host}:${port}/${dbNumber}`,
   };
 }
@@ -49,8 +50,4 @@ export function GetConnectionConfigs() {
   return {
     maxConnection: configs.maxConnection,
   };
-}
-
-export function GetMoleculerConfigs() {
-  return configs.moleculer;
 }

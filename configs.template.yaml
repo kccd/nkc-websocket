@@ -4,24 +4,14 @@ proxy: false
 maxIpsCount: 2
 maxConnection: 10
 
-moleculer:
-  namespace: 'NKC_MESH_PRODUCTION'
-  nodeID: 'NKC_WEBSOCKET'
-  transporter: 'redis://127.0.0.1:6379'
-  registry:
-    strategy: 'Random'
-    discoverer: 'Local'
-  web:
-    enabled: true
-    port: 20395
-    host: '127.0.0.1'
-
 redis:
   host: '127.0.0.1'
   port: 6379
   username: ''
   passwd: ''
   dbNumber: 2
+  # BullMQ 队列命名空间，需与 nkc configs.yaml 中的 redis.namespace 保持一致
+  namespace: 'PRODUCTION'
 socketIO:
   serveClient: false
   transports:
