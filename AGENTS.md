@@ -7,38 +7,37 @@ NKC 实时推送服务。浏览器 / App 与 `nkc` 之间的消息通道，同�
 - TypeScript（`strict`，CommonJS），`tsc` 编译到 `dist`，**无打包器**
 - Socket.IO 4 + `@socket.io/redis-adapter`（多实例横向扩展靠 Redis）
 - `ws` 8：裸 WebSocket 通道
-- moleculer：服务发现与 `nkc` → 本服务的 action 调用（transporter 为 Redis）
+- BullMQ：与 `nkc` 之间的异步/同步通信（`websocket-push`、`websocket-rpc`、`sync-user-online-status`，统一拼接 `${redis.namespace}#` 前缀）
 - pino 日志；jest（已配置但仓库当前**没有任何测试文件**）
 
 ## 目录结构
 
 ```
 src/
-├── server.ts              # 入口：Broker.createService → start → StartWebsocketServer
-├── app.ts                 # moleculer 服务定义（name: websocket, version: 1, actions）
-├── websocket.ts           # 建 http server、装 Redis adapter、listen
+├── server.ts              # 入口：StartWebsocketServer → 注册 SIGINT/SIGTERM 优雅退出
+├── websocket.ts           # 建 http server、装 Redis adapter、启动/停止 BullMQ 服务并 listen
 ├── modules/
 │   ├── socket.ts          # Socket.IO 初始化：/common 命名空间 + 中间件 + 路由
 │   ├── wss.ts             # 裸 ws：房间表、join/leave/to、心跳（自行维护房间）
-│   ├── comm.ts            # ServiceActionNames / SocketEventNames 常量 + BrokerCall
-│   ├── broker.ts          # ServiceBroker（namespace 与 nodeID 拼 host+pid）
+│   ├── queue.ts           # BullMQ Queue / QueueEvents / Worker 封装（自动拼接 redis.namespace#）
+│   ├── comm.ts            # SocketEventNames 常量 + SocketEmit / SocketRoomEmit
 │   ├── configs.ts         # 读 configs.yaml 并做默认值
 │   ├── logger.ts          # pino
 │   ├── args.ts / env.ts / error.ts / yaml.ts
 ├── middlewares/
 │   ├── ctx.ts             # 初始化 socket.state（id / address / os）
-│   └── auth.ts            # 调 nkc 的 v1.nkc.websocketAuth 换 uid、在线状态、好友列表
+│   └── auth.ts            # 通过 BullMQ RPC 调 nkc 换 uid、在线状态、好友列表
 ├── routes/                # Socket.IO 事件处理
 │   ├── index.ts           # connection 入口 + joinRoom 分发（forum/post/article/zoneHome）
-│   ├── message.ts         # 加入 USER 房间、好友上下线通知、未读数
+│   ├── message.ts         # 加入 USER 房间、登记/注销内存连接状态、好友上下线通知、未读数
 │   ├── forum.ts / post.ts / article.ts / zoneHome.ts
-├── actions/               # nkc → 本服务的 moleculer action
-│   ├── sendMessageToRoom.ts
-│   └── sendMessageToRooms.ts
 ├── services/
 │   ├── wsRoom.ts          # 房间名生成（唯一来源）
 │   ├── wsClient.ts        # 真实 IP、房间成员、踢人
-│   └── user.ts            # 在线状态、好友、权限校验（走 BrokerCall）
+│   ├── user.ts            # 好友、权限校验（委托 websocketRpcService）
+│   ├── onlineStatusSync.ts # 内存维护双通道在线状态并通过 BullMQ 节流同步至 nkc
+│   ├── websocketPush.ts   # 消费 nkc 下发的 websocket-push 房间推送任务
+│   └── websocketRpc.ts    # 调用 nkc 消费的 websocket-rpc（auth / 好友 / 权限校验）
 ├── interfaces/            # configs.ts / ws.ts 类型
 └── bin/replace_alias.ts   # 构建后把 @/ 改写成相对路径
 ```
@@ -66,10 +65,13 @@ src/
 
 | 方向 | 通道 | 说明 |
 | --- | --- | --- |
-| `nkc` → 本服务 | moleculer `v1.websocket.sendMessageToRoom` / `sendMessageToRooms` | 推送消息到房间 |
-| 本服务 → `nkc` | moleculer `v1.nkc.websocketAuth` / `setUserOnlineStatus` / `getUserFriendsUid` / 权限校验 | 认证与状态 |
+| `nkc` → 本服务 | BullMQ `websocket-push`（消费） | 推送消息到单/多个房间 |
+| 本服务 → `nkc` | BullMQ `websocket-rpc`（`waitUntilFinished`） | 认证、好友列表、房间权限校验 |
+| 本服务 → `nkc` | BullMQ `sync-user-online-status`（生产） | 启动重置（`reset`）、节流批量更新（`batch`）、定时全量对账（`snapshot`）；当前按单实例部署设计 |
 
-`actions/sendMessageToRoom.ts` 在一次调用里**同时**做 `CommonSpace.to(room).emit()`（Socket.IO）和 `WSSToRoom()`（裸 ws）。改推送逻辑时两条路径必须同步，只改一个会让另一套协议的客户端收不到消息——这类 bug 在只测 Web 时不会暴露。
+`services/websocketPush.ts` 在一次任务消费里**同时**做 `CommonSpace.to(room).emit()`（Socket.IO）和 `WSSToRoom()`（裸 ws）。改推送逻辑时两条路径必须同步，只改一个会让另一套协议的客户端收不到消息——这类 bug 在只测 Web 时不会暴露。
+
+> 当前 `onlineStatusSync` 的启动 `reset` 与定期 `snapshot` 以单实例内存连接表为全站真值源；若未来扩展为多实例部署，需改造为按实例维度汇总后再对账。
 
 ## 构建与运行
 
@@ -93,16 +95,15 @@ yarn start    # node . （即 dist/server.js）
 | `host` / `port` | 主监听地址与端口（默认 22800） |
 | `proxy` / `maxIpsCount` | 是否在反代后取真实 IP，以及取 `X-Forwarded-For` 的第几段 |
 | `maxConnection` | 单用户最大连接数，超出踢最旧 |
-| `moleculer.namespace` / `transporter` / `web` | 服务发现命名空间、Redis transporter、moleculer-web 端口（20395） |
-| `redis` | Socket.IO adapter 用的 Redis |
+| `redis` | Socket.IO adapter 与 BullMQ 共用的 Redis（`namespace` 必须与 `nkc` 一致） |
 | `socketIO` | `serveClient` / `transports` / `pingInterval` |
 
-`moleculer.namespace` 必须与 `nkc`、`nkc-media` 保持一致（默认 `NKC_MESH_PRODUCTION`），否则互相发现不到服务。
+`redis.namespace`（默认 `PRODUCTION`）必须与 `nkc` 的 `configs.yaml` 保持一致，否则 BullMQ 队列名不匹配无法互通。
 
 ## 规范
 
-- 新增事件或 action：常量（`comm.ts`）→ 实现 → 在 `app.ts` / `routes/index.ts` 注册，三步齐全。
+- 新增队列任务：在 `nkc` 与本服务的队列协议定义同步更新，并在 `services/` 中封装调用或消费逻辑。
 - 日志用 `modules/logger`（pino）。`wss.ts` 里有少量历史 `console.warn`/`console.error`，新增代码不要跟随。
-- 参数校验用 moleculer 的 `params` schema（见 `actions/*.ts`），不要手写 if 判断。
+- BullMQ 队列/RPC 载荷统一使用 TypeScript 接口定义并在对应消费/处理函数内校验合法性；`onlineStatusSync`（`reset`/`snapshot`）当前按单实例部署设计。
 - 异常不要静默吞掉，至少 `logger.error`；连接类错误按现有写法断开连接。
 - 中文注释；提交信息用 Conventional Commits 前缀 + 中文描述。
