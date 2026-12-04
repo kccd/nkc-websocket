@@ -2,14 +2,15 @@ import {randomBytes} from 'crypto';
 import {IncomingMessage, Server} from 'http';
 import {WebSocketServer, WebSocket} from 'ws';
 import {logger} from './logger';
-import {AuthInfo, ISocketState} from '@/interfaces/ws';
+import {ISocketState} from '@/interfaces/ws';
 import {GetConnectionConfigs} from '@/modules/configs';
-import {BrokerCall, ServiceActionNames} from '@/modules/comm';
-import {GetRealIp} from '@/services/wsClient';
+import {onlineStatusSyncService} from '@/services/onlineStatusSync';
 import {
   CheckUserForumPermission,
   CheckUserPostPermission,
 } from '@/services/user';
+import {websocketRpcService} from '@/services/websocketRpc';
+import {GetRealIp} from '@/services/wsClient';
 import {
   GetUserRoomName,
   GetForumRoomName,
@@ -174,15 +175,9 @@ async function auth(
       request.socket.remoteAddress || '',
       request.headers['x-forwarded-for'] as string,
     );
-    const authInfo = await BrokerCall(
-      ServiceActionNames.v1_nkc_websocket_auth,
-      {
-        cookie,
-        os,
-      },
-    );
+    const authInfo = await websocketRpcService.auth(cookie, os);
     const {uid, onlineStatus, friendsUid, newMessageCount, redEnvelopeStatus} =
-      <AuthInfo>authInfo;
+      authInfo;
     socketStates.set(socket, {
       ...socketStates.get(socket)!,
       address,
@@ -230,11 +225,15 @@ export function WSSInit(httpServer: Server) {
     });
 
     socket.on('close', () => {
+      const state = socketStates.get(socket);
       logger.info(
         '[WSS] 客户端 [%s] uid: %s 断开连接',
-        socketStates.get(socket)?.id || 'unknown',
-        socketStates.get(socket)?.uid || 'unknown',
+        state?.id || 'unknown',
+        state?.uid || 'unknown',
       );
+      if (state?.id) {
+        onlineStatusSyncService.unregisterConnection(`wss:${state.id}`);
+      }
       leaveAll(socket);
       socketStates.delete(socket);
     });
@@ -251,17 +250,27 @@ export function WSSInit(httpServer: Server) {
           return;
         }
 
-        const {uid} = socketStates.get(socket)!;
+        if (socket.readyState !== WebSocket.OPEN) {
+          return;
+        }
+
+        const state = socketStates.get(socket)!;
+        const {uid} = state;
 
         logger.info(
           '[WSS] 客户端 [%s] uid: %s ip: %s 已连接',
-          socketStates.get(socket)?.id || 'unknown',
+          state.id || 'unknown',
           uid,
-          socketStates.get(socket)?.address,
+          state.address,
         );
 
         // 认证通过后自动加入用户房间
         if (uid) {
+          onlineStatusSyncService.registerConnection(
+            `wss:${state.id}`,
+            uid,
+            state.os === 'app' ? 'app' : 'web',
+          );
           const userRoom = GetUserRoomName(uid);
           const userConnections = rooms.get(userRoom);
           if (userConnections) {
@@ -417,5 +426,19 @@ export function WSSInit(httpServer: Server) {
     instance.handleUpgrade(request, socket, head, ws => {
       instance.emit('connection', ws, request);
     });
+  });
+}
+
+/** 主动关闭全部原生 WS 连接并等待服务端停止 */
+export function WSSClose(): Promise<void> {
+  for (const client of instance.clients) {
+    const state = socketStates.get(client);
+    if (state?.id) {
+      onlineStatusSyncService.unregisterConnection(`wss:${state.id}`);
+    }
+    client.close(1001, 'Server shutting down');
+  }
+  return new Promise<void>(resolve => {
+    instance.close(() => resolve());
   });
 }

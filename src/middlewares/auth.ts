@@ -1,25 +1,20 @@
-import {Socket} from 'socket.io';
-import {AuthInfo, ISocket} from '@/interfaces/ws';
-import {BrokerCall, ServiceActionNames} from '@/modules/comm';
+import {ISocket} from '@/interfaces/ws';
 import {logger} from '@/modules/logger';
+import {websocketRpcService} from '@/services/websocketRpc';
+import {Socket} from 'socket.io';
 
 export async function SocketioAuth(socket: Socket, next: () => void) {
   try {
     const {handshake, state} = socket as unknown as ISocket;
-    const {_operationId, secret} = handshake.query;
-    const cookie = handshake.headers.cookie || secret;
+    const {secret} = handshake.query;
+    const cookie =
+      handshake.headers.cookie ||
+      (typeof secret === 'string' ? secret : undefined);
     const {os} = state;
-    // 从 nkc 服务获取认证信息
-    const authInfo = await BrokerCall(
-      ServiceActionNames.v1_nkc_websocket_auth,
-      {
-        cookie,
-        // operationId,
-        os,
-      },
-    );
+    // 通过 BullMQ RPC 队列从 nkc 服务获取认证信息
+    const authInfo = await websocketRpcService.auth(cookie, os);
     const {uid, onlineStatus, friendsUid, newMessageCount, redEnvelopeStatus} =
-      <AuthInfo>authInfo;
+      authInfo;
     state.uid = uid;
     state.onlineStatus = onlineStatus;
     state.friendsUid = friendsUid;
