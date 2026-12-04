@@ -1,5 +1,3 @@
-import Moleculer from 'moleculer';
-import MoleculerError = Moleculer.Errors.MoleculerError;
 import {logger} from './logger';
 
 export const HttpErrorCodes = {
@@ -29,11 +27,23 @@ export const HttpErrorTypes = {
   ERR_CREATE_USER_BY_EMAIL: 'ERR_CREATE_USER_BY_EMAIL',
 };
 
+export class HttpError extends Error {
+  code: number;
+  type: string;
+
+  constructor(message: string, code: number, type: string) {
+    super(message);
+    this.name = 'HttpError';
+    this.code = code;
+    this.type = type;
+  }
+}
+
 export function ThrowHttpError(
   code: number,
   type: string,
   error: string | Error = '',
-): MoleculerError {
+): never {
   const stackInfo =
     typeof error === 'string'
       ? error
@@ -43,5 +53,5 @@ export function ThrowHttpError(
   logger.error(
     `ERR_CODE: ${code}\nERR_TYPE: ${type}\nERR_MESSAGE: ${stackInfo}`,
   );
-  throw new MoleculerError(messageInfo, code, type);
+  throw new HttpError(messageInfo, code, type);
 }
