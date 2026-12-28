@@ -5,6 +5,7 @@ export const SocketEventNames = {
   updateUserOnlineStatus: 'updateUserOnlineStatus',
   unreadMessageCount: 'unreadMessageCount',
   redEnvelopeStatus: 'redEnvelopeStatus',
+  momentCommentMessage: 'momentCommentMessage',
 };
 
 export function SocketEmit(socket: Socket, eventName: string, params: unknown) {

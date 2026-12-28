@@ -17,3 +17,10 @@ export function CheckUserPostPermission(
 ): Promise<{hasPermission: boolean}> {
   return websocketRpcService.checkUserPostPermission(uid, pid);
 }
+
+export function CheckUserMomentPermission(
+  uid: string,
+  momentId: string,
+): Promise<{hasPermission: boolean}> {
+  return websocketRpcService.checkUserMomentPermission(uid, momentId);
+}
