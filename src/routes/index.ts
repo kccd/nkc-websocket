@@ -13,6 +13,7 @@ import Message from './message';
 import Forum from './forum';
 import Post from './post';
 import Article from './article';
+import Moment, {LeaveMomentRoom} from './moment';
 import zoneHome from './zoneHome';
 
 const {maxConnection} = GetConnectionConfigs();
@@ -30,7 +31,7 @@ export default function (namespace: Namespace) {
 
       socket.on('joinRoom', async req => {
         try {
-          const {type, data} = <{type: string; data: unknown}>req;
+          const {type, data} = (req || {}) as {type?: string; data?: unknown};
           if (type === 'forum') {
             const {forumId} = <{forumId: string}>data;
             await Forum(namespace, socket, {
@@ -46,12 +47,32 @@ export default function (namespace: Namespace) {
             await Article(namespace, socket, {
               articleId,
             });
+          } else if (type === 'moment') {
+            const {momentId} = (data || {}) as {momentId?: unknown};
+            await Moment(namespace, socket, {
+              momentId,
+            });
           } else if (type === 'zoneHome') {
             await zoneHome(namespace, socket);
           }
         } catch (err) {
           logger.error((err as Error).message);
           DisconnectSocket(socket);
+        }
+      });
+
+      socket.on('leaveRoom', async req => {
+        try {
+          if (!req || typeof req !== 'object') {
+            return;
+          }
+          const {type, data} = req as {type?: string; data?: unknown};
+          if (type === 'moment') {
+            const {momentId} = (data || {}) as {momentId?: unknown};
+            await LeaveMomentRoom(socket, {momentId});
+          }
+        } catch (err) {
+          logger.error((err as Error).message);
         }
       });
 

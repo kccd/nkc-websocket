@@ -7,6 +7,7 @@ import {GetConnectionConfigs} from '@/modules/configs';
 import {onlineStatusSyncService} from '@/services/onlineStatusSync';
 import {
   CheckUserForumPermission,
+  CheckUserMomentPermission,
   CheckUserPostPermission,
 } from '@/services/user';
 import {websocketRpcService} from '@/services/websocketRpc';
@@ -19,6 +20,7 @@ import {
   GetArticleRoomName,
   GetConsoleRoomName,
   GetZoneHomeRoomName,
+  GetMomentRoomName,
 } from '@/services/wsRoom';
 
 const rooms = new Map<string, Set<WebSocket>>();
@@ -131,6 +133,8 @@ function resolveRoomName(roomType?: string, id?: string): string | undefined {
         return GetPostRoomName(id);
       case 'article':
         return GetArticleRoomName(id);
+      case 'moment':
+        return GetMomentRoomName(id);
       case 'console':
         return GetConsoleRoomName();
       case 'zonehome':
@@ -155,6 +159,10 @@ async function checkJoinPermission(
     case 'article': {
       const hasPermission = await CheckUserPostPermission(uid, id);
       return !!hasPermission;
+    }
+    case 'moment': {
+      const {hasPermission} = await CheckUserMomentPermission(uid, id);
+      return hasPermission;
     }
     default:
       return true;

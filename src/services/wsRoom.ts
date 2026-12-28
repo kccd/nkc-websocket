@@ -25,3 +25,7 @@ export function GetConsoleRoomName() {
 export function GetZoneHomeRoomName() {
   return `ZONEHOME`;
 }
+
+export function GetMomentRoomName(mid: string) {
+  return `MOMENT:${mid}`;
+}

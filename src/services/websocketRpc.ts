@@ -22,6 +22,11 @@ type WebsocketRpcJobData =
       action: 'checkUserPostPermission';
       uid: string;
       pid: string;
+    }
+  | {
+      action: 'checkUserMomentPermission';
+      uid: string;
+      momentId: string;
     };
 
 type WebsocketRpcResult = AuthInfo | string[] | {hasPermission: boolean};
@@ -100,6 +105,17 @@ class WebsocketRpcService {
       action: 'checkUserPostPermission',
       uid,
       pid,
+    });
+  }
+
+  checkUserMomentPermission(
+    uid: string,
+    momentId: string,
+  ): Promise<{hasPermission: boolean}> {
+    return this.call<{hasPermission: boolean}>('checkUserMomentPermission', {
+      action: 'checkUserMomentPermission',
+      uid,
+      momentId,
     });
   }
 
